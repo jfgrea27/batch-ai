@@ -1,0 +1,6 @@
+minio==7.2.18
+pandas==2.3.3
+boto3==1.40.45
+psycopg2-binary==2.9.10
+torch==2.8.0
+scikit-learn==1.7.2

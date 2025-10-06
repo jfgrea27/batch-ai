@@ -1,0 +1,12 @@
+# nix
+.direnv
+
+# python
+.venv
+__pycache__/
+.ruff_cache/
+
+# airflow
+airflow/simple_auth_manager_passwords.json.generated
+airflow/airflow.db
+airflow/logs
