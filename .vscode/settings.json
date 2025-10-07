@@ -3,6 +3,6 @@
     "python.linting.ruffEnabled": true,
     "python.linting.ruffArgs": ["--fix"],   // optional, auto-fix on save
     "editor.codeActionsOnSave": {
-        "source.fixAll": true
+        "source.fixAll": "explicit"
     }
 }

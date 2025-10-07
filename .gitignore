@@ -5,6 +5,9 @@
 .venv
 __pycache__/
 .ruff_cache/
+*.egg-info/
+*.pyc
+build/
 
 # airflow
 airflow/simple_auth_manager_passwords.json.generated

@@ -6,18 +6,32 @@ import boto3
 import psycopg2
 import torch
 import torch.nn as nn
-from models.dataset import COFFEE_X_COLS, CoffeeDataset
+from airflow_lib.dataset import CoffeeDataset
+from airflow_lib.hyperparameter import (
+    LossEnum,
+    NNConfig,
+    OptimizerEnum,
+    get_torch_loss,
+)
 from torch.utils.data import DataLoader
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--run_id", required=True)
+parser.add_argument("--params", required=True, type=dict)
 args = parser.parse_args()
+
 RUN_ID = str(UUID(args.run_id))
+PARAM_GRID = args.params
 
 print(f"Evaluating for run_id={RUN_ID}")
 
-BATCH_SIZE = 64
-EPOCHS = 20
+BATCH_SIZE = PARAM_GRID["batch_size"]
+EPOCHS = PARAM_GRID["num_epochs"]
+LEARNING_RATE = PARAM_GRID["learning_rate"]
+LOSS_FUNCTION = LossEnum(PARAM_GRID["loss_function"])
+OPTIMIZER = OptimizerEnum(PARAM_GRID["optimizer"])
+NN_CONFIG = NNConfig.parse_obj(PARAM_GRID["nn_config"])
+
 
 # -----------------------
 # CONFIGURATION
@@ -58,9 +72,7 @@ s3 = boto3.client(
 try:
     os.makedirs(LOCAL_TMP_DATA_DIR, exist_ok=True)
     for file in ["test.csv"]:
-        s3.download_file(
-            DATASET_BUCKET, f"{DATASET_NAME}/{file}", f"{LOCAL_TMP_DATA_DIR}/{file}"
-        )
+        s3.download_file(DATASET_BUCKET, f"{DATASET_NAME}/{file}", f"{LOCAL_TMP_DATA_DIR}/{file}")
 except Exception as e:
     print(f"Error downloading object from Blob storage: {e}")
     exit(1)
@@ -84,14 +96,7 @@ test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE)
 class Net(nn.Module):
     def __init__(self):
         super(Net, self).__init__()
-        self.fc = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(len(COFFEE_X_COLS), BATCH_SIZE),
-            nn.ReLU(),
-            nn.Linear(BATCH_SIZE, 10),
-            nn.ReLU(),
-            nn.Linear(10, 1),
-        )
+        self.fc = NN_CONFIG.build_layers()
 
     def forward(self, x):
         return self.fc(x)
@@ -100,7 +105,7 @@ class Net(nn.Module):
 model = Net()
 model.load_state_dict(torch.load(LOCAL_MODEL_PATH))
 model.eval()
-criterion = nn.MSELoss()  # or nn.L1Loss() for MAE
+criterion = get_torch_loss(LOSS_FUNCTION)
 total_loss = 0
 num_batches = 0
 
@@ -119,9 +124,7 @@ print(f"✅ Test MSE Loss: {avg_loss:.4f}")
 conn = psycopg2.connect(host=PG_HOST, user=PG_USER, password=PG_PASS, dbname=PG_DB)
 cur = conn.cursor()
 
-cur.execute(
-    "INSERT INTO evaluation_runs (run_id, avg_loss) VALUES (%s, %s)", (RUN_ID, avg_loss)
-)
+cur.execute("INSERT INTO evaluation_runs (run_id, avg_loss) VALUES (%s, %s)", (RUN_ID, avg_loss))
 conn.commit()
 cur.close()
 conn.close()

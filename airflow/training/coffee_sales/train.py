@@ -6,20 +6,32 @@ import boto3
 import psycopg2
 import torch
 import torch.nn as nn
-import torch.optim as optim
-from models.dataset import COFFEE_X_COLS, CoffeeDataset
+from airflow_lib.dataset import CoffeeDataset
+from airflow_lib.hyperparameter import (
+    LossEnum,
+    NNConfig,
+    OptimizerEnum,
+    get_torch_loss,
+    get_torch_optimizer,
+)
 from torch.utils.data import DataLoader
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--run_id", required=True)
+parser.add_argument("--params", required=True, type=dict)
 args = parser.parse_args()
+
+PARAM_GRID = args.params
 RUN_ID = str(UUID(args.run_id))
 
 print(f"Training for run_id={RUN_ID}")
 
-
-BATCH_SIZE = 64
-EPOCHS = 20
+BATCH_SIZE = PARAM_GRID["batch_size"]
+EPOCHS = PARAM_GRID["num_epochs"]
+LEARNING_RATE = PARAM_GRID["learning_rate"]
+LOSS_FUNCTION = LossEnum(PARAM_GRID["loss_function"])
+OPTIMIZER = OptimizerEnum(PARAM_GRID["optimizer"])
+NN_CONFIG = NNConfig.parse_obj(PARAM_GRID["nn_config"])
 
 # -----------------------
 # CONFIGURATION
@@ -62,9 +74,7 @@ s3 = boto3.client(
 try:
     os.makedirs(LOCAL_TMP_DATA_DIR, exist_ok=True)
     for file in ["train.csv"]:
-        s3.download_file(
-            DATASET_BUCKET, f"{DATASET_NAME}/{file}", f"{LOCAL_TMP_DATA_DIR}/{file}"
-        )
+        s3.download_file(DATASET_BUCKET, f"{DATASET_NAME}/{file}", f"{LOCAL_TMP_DATA_DIR}/{file}")
 except Exception as e:
     print(f"Error downloading object from Blob storage: {e}")
     exit(1)
@@ -80,22 +90,15 @@ val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=True)
 class Net(nn.Module):
     def __init__(self):
         super(Net, self).__init__()
-        self.fc = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(len(COFFEE_X_COLS), BATCH_SIZE),
-            nn.ReLU(),
-            nn.Linear(BATCH_SIZE, 10),
-            nn.ReLU(),
-            nn.Linear(10, 1),
-        )
+        self.fc = NN_CONFIG.build_layers()
 
     def forward(self, x):
         return self.fc(x)
 
 
 model = Net()
-criterion = nn.MSELoss()
-optimizer = optim.Adam(model.parameters(), lr=0.001)
+criterion = get_torch_loss(LOSS_FUNCTION)
+optimizer = get_torch_optimizer(OPTIMIZER, model.parameters(), LEARNING_RATE)
 
 for epoch in range(EPOCHS):
     # Train
@@ -122,10 +125,7 @@ for epoch in range(EPOCHS):
             val_loss += loss.item()
     val_loss /= len(val_loader)
 
-    print(
-        f"Epoch {epoch + 1}/{EPOCHS} | "
-        f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f}"
-    )
+    print(f"Epoch {epoch + 1}/{EPOCHS} | Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f}")
 
 # -----------------------
 # SAVE TRAINED MODEL LOCALLY
@@ -143,9 +143,7 @@ except Exception as e:
 # -----------------------
 # UPLOAD METRIC TO DATABASE
 # -----------------------
-conn = psycopg2.connect(
-    host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASS, dbname=PG_DB
-)
+conn = psycopg2.connect(host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASS, dbname=PG_DB)
 cur = conn.cursor()
 cur.execute(
     "INSERT INTO training_runs (run_id, loss, epochs) VALUES (%s, %s, %s)",
@@ -155,6 +153,4 @@ conn.commit()
 cur.close()
 conn.close()
 
-print(
-    "✅ Training complete, model saved to Blob storage and metrics logged to database."
-)
+print("✅ Training complete, model saved to Blob storage and metrics logged to database.")

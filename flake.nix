@@ -31,10 +31,11 @@
             openblas
             stdenv.cc.cc.lib
             # build
+            gccLib  
             just
           ];
         shellHook = ''
-          export LD_LIBRARY_PATH=${pkgs.zlib}/lib:${pkgs.openblas}/lib:${pkgs.stdenv.cc.cc.lib}/lib:$LD_LIBRARY_PATH
+          export LD_LIBRARY_PATH=${pkgs.zlib}/lib:${pkgs.openblas}/lib:${gccLib}/lib:$LD_LIBRARY_PATH
         '';
         };
       }
